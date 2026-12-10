@@ -1,0 +1,36 @@
+- pipeline:
+    name: image-build
+    manager: independent
+    post-review: true
+    description: |
+      This pipeline builds missing images, or builds images on request
+      through the web UI.
+    trigger:
+      zuul:
+        - event: image-build
+    success:
+      zuul:
+        image-built: true
+        image-validated: true
+    failure:
+      zuul:
+        image-built: true
+        image-validated: true
+
+- pipeline:
+    name: periodic-image-build
+    post-review: true
+    description: Image build jobs in this pipeline are triggered on a timer.
+    manager: independent
+    precedence: low
+    trigger:
+      timer:
+        - time: '0 2 * * *'
+    success:
+      zuul:
+        image-built: true
+        image-validated: true
+    failure:
+      zuul:
+        image-built: true
+        image-validated: true
