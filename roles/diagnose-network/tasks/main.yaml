@@ -126,8 +126,11 @@
 # timing all pass the build through unchanged. It aborts only on the
 # conjunction of both signals, and one HTTPS request per target can
 # still veto that -- if any gets a response, the verdict is healthy
-# regardless. curl picks the address family itself: on a healthy node
-# tarballs.opendev.org fails over IPv6 but answers over IPv4.
+# regardless.
+#
+# The requests use IPv4 only. IPv6 still works on isolated nodes; HTTPS
+# over IPv6 fails there only because the resolvers are IPv4, and the gate
+# must not depend on that.
 # ---------------------------------------------------------------------
 - name: Evaluate node isolation verdict (pre-run gate)
   ansible.builtin.shell: |
@@ -167,10 +170,10 @@
       || emit "VERDICT=unknown reason=ping-dead-but-dns-fast getent=${getent}s"
 
     # (C) Veto only: if an HTTPS request gets any response, the node has
-    #     egress whatever ping and DNS say. Runs only when (A) and (B)
+    #     IPv4 egress whatever ping and DNS say. Runs only when (A) and (B)
     #     already point to isolation, so healthy nodes never pay for it.
     for target in {{ diagnose_network_targets | join(' ') }}; do
-      code=$(curl -sS -m 15 -o /dev/null -w '%{http_code}' \
+      code=$(curl -4 -sS -m 15 -o /dev/null -w '%{http_code}' \
              "https://$target/" 2>/dev/null)
       case $code in
         [1-5][0-9][0-9])
@@ -192,7 +195,7 @@
   ansible.builtin.fail:
     msg: >-
       NODE ISOLATION GATE: aborting pre-run so Zuul retries this build on
-      another node. This node has no external connectivity
+      another node. This node has no IPv4 connectivity
       ({{ diagnose_network_gate_verdict.stdout | default('') | trim }}).
       Not a defect in the change under test; see sudo-debug.txt and
       net-debug.pre.txt in this build's logs.
