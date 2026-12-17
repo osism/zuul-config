@@ -114,26 +114,22 @@
 # Evidence comes from sudo-debug.txt, written by diagnose-first-sudo
 # earlier in the same pre-run with no async cap, so it is always complete.
 #
-# sudo-debug.txt carries two complete, independent, bimodal signals:
-#   - three ping probes to raw IPs (8.8.8.8 and both resolvers), which
-#     need no DNS at all: 100% loss on all three when isolated, 0% loss
-#     and single-digit ms when healthy;
-#   - the cost of resolving the node's own hostname: ~0.01 s healthy,
-#     10 s or 80 s isolated, with nothing in between ever observed.
-#
-# The gate fails CLOSED (verdict "unknown" -> no abort) on every input it
-# cannot fully trust, because a false abort costs a whole retry cycle:
-# ping absent, fewer than three probes recorded, or a missing getent
-# timing all pass the build through unchanged. It aborts only on the
-# conjunction of both signals, and HTTPS requests to the targets can
-# still veto that. Some nodes have no IPv4 at first and recover within
-# two minutes, so the gate retries the requests for
-# diagnose_network_gate_wait_seconds; any response means the node is
-# usable.
+# The trigger is 100% loss on the ping probes to raw IPs (8.8.8.8 and
+# both resolvers), which need no DNS. Pings alone are not enough: some
+# nodes have no IPv4 at first and recover within two minutes. So the gate
+# then retries HTTPS for diagnose_network_gate_wait_seconds, and any
+# response means the node is usable. Healthy nodes never get that far.
 #
 # The requests use IPv4 only. IPv6 still works on isolated nodes; HTTPS
 # over IPv6 fails there only because the resolvers are IPv4, and the gate
 # must not depend on that.
+#
+# How long the node takes to resolve its own hostname says nothing here:
+# on most cloud nodes it is answered from /etc/hosts, with or without DNS.
+#
+# A false abort costs a whole retry cycle, so missing or incomplete ping
+# data (fewer than three probes) gives the verdict "unknown" and passes
+# the build through unchanged.
 # ---------------------------------------------------------------------
 - name: Evaluate node isolation verdict (pre-run gate)
   ansible.builtin.shell: |
@@ -154,8 +150,8 @@
     [ -s "$sud" ] \
       || emit "VERDICT=unknown reason=no-sudo-debug-snapshot"
 
-    # (A) Raw-IP reachability, independent of DNS. Three targets, one
-    #     packet each; the role above writes one summary line per target.
+    # Raw-IP reachability, independent of DNS. Three targets, one packet
+    # each; diagnose-first-sudo writes one summary line per target.
     probes=$(grep -cE '[0-9]+% packet loss' "$sud")
     lost=$(grep -cE '100% packet loss' "$sud")
     [ "$probes" -ge 3 ] \
@@ -163,18 +159,6 @@
     [ "$lost" -eq "$probes" ] \
       || emit "VERDICT=healthy reason=ping-answered lost=$lost/$probes"
 
-    # (B) Cost of resolving the hostname of the node itself.
-    getent=$(awk '/^getent: /{print $2; exit}' "$sud" 2>/dev/null)
-    [ -n "$getent" ] \
-      || emit "VERDICT=unknown reason=no-getent-timing"
-    slow=$(awk -v g="$getent" -v t={{ diagnose_network_gate_getent_seconds }} \
-      'BEGIN {print (g + 0 >= t + 0) ? 1 : 0}')
-    [ "$slow" = 1 ] \
-      || emit "VERDICT=unknown reason=ping-dead-but-dns-fast getent=${getent}s"
-
-    # (C) Veto only: if an HTTPS request gets any response, the node has
-    #     IPv4 egress whatever ping and DNS say. Runs only when (A) and (B)
-    #     already point to isolation, so healthy nodes never pay for it.
     # Wait for IPv4 to recover. At least one full round always runs.
     # timeout backs up -m, which older curl exceeds when DNS is dead.
     SECONDS=0
@@ -192,8 +176,7 @@
       sleep 5
     done
 
-    result="ping_lost=$lost/$probes getent=${getent}s waited=${SECONDS}s"
-    emit "VERDICT=isolated $result"
+    emit "VERDICT=isolated ping_lost=$lost/$probes waited=${SECONDS}s"
   args:
     executable: /bin/bash
   register: diagnose_network_gate_verdict
