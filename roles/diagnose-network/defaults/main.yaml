@@ -36,19 +36,26 @@ diagnose_network_container_probe: true
 # the build on a different node. IPv6 by literal address still works on
 # such a node, but names do not resolve because the resolvers are IPv4.
 #
-# Why this is worth an exception. The isolation is per-node and lasts
-# the node's lifetime (the pre and post snapshots agree on affected
-# builds), so a fresh node is the only thing that helps -- and Zuul
-# retries a pre-run failure but never the run phase. Without this gate,
-# whether a build recovers for free or fails outright is decided by
-# whether its first network task happens to sit in a pre-run role,
-# which is an accident of role ordering rather than anything about the
-# fault. The verdict needed to decide it was already being computed
-# here and discarded, because every task in this role is
-# failed_when: false by design.
+# Why this is worth an exception. Most isolated nodes stay isolated to
+# the end of the build. Some recover, so the gate waits first (see
+# diagnose_network_gate_wait_seconds); past that wait, a fresh node is
+# the best option -- and Zuul retries a pre-run failure but never the run
+# phase. Without this gate, whether a build recovers for free or fails
+# outright is decided by whether its first network task happens to sit in
+# a pre-run role, which is an accident of role ordering rather than
+# anything about the fault.
 #
 # Set to false on any job that must never be retried for this reason.
 diagnose_network_gate: true
+
+# How long, in seconds, to retry HTTPS on a node that lost all pings
+# before declaring it isolated. Measured recoveries took at most about
+# 101 s after the gate. The last round of requests starts no more than
+# 5 s after this time.
+#
+# The wait is there mainly to keep late recovery visible. An immediate
+# abort would record such a node as isolated, like one that never recovers.
+diagnose_network_gate_wait_seconds: 120
 
 # Corroborating threshold, in seconds, for the hostname-resolution cost
 # recorded by the diagnose-first-sudo role ("getent: <n> s" in
