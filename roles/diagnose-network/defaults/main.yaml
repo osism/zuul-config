@@ -32,8 +32,9 @@ diagnose_network_container_probe: true
 # Pre-run isolation gate (phase "pre" only).
 #
 # The probes above are pure observers. This gate is the one exception:
-# when the pre-run snapshot proves the node has no egress at all, it
-# fails the pre-run so Zuul retries the build on a different node.
+# when the node has no IPv4 egress, it fails the pre-run so Zuul retries
+# the build on a different node. IPv6 by literal address still works on
+# such a node, but names do not resolve because the resolvers are IPv4.
 #
 # Why this is worth an exception. The isolation is per-node and lasts
 # the node's lifetime (the pre and post snapshots agree on affected
