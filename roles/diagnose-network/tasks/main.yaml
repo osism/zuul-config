@@ -25,8 +25,9 @@
     mode: "0755"
 
 # Teardown only: skip the post probes on a node the pre-run gate already
-# found isolated. Isolation lasts the node's lifetime, so the probes would
-# only collect DNS timeouts until their caps fire (~5 min).
+# found isolated. The gate already waited for recovery, and on a node that
+# is still isolated the probes only collect DNS timeouts until their caps
+# fire (~5 min).
 - name: Read pre-run isolation verdict (teardown)
   ansible.builtin.shell: |
     set +e
@@ -124,9 +125,11 @@
 # cannot fully trust, because a false abort costs a whole retry cycle:
 # ping absent, fewer than three probes recorded, or a missing getent
 # timing all pass the build through unchanged. It aborts only on the
-# conjunction of both signals, and one HTTPS request per target can
-# still veto that -- if any gets a response, the verdict is healthy
-# regardless.
+# conjunction of both signals, and HTTPS requests to the targets can
+# still veto that. Some nodes have no IPv4 at first and recover within
+# two minutes, so the gate retries the requests for
+# diagnose_network_gate_wait_seconds; any response means the node is
+# usable.
 #
 # The requests use IPv4 only. IPv6 still works on isolated nodes; HTTPS
 # over IPv6 fails there only because the resolvers are IPv4, and the gate
@@ -172,16 +175,25 @@
     # (C) Veto only: if an HTTPS request gets any response, the node has
     #     IPv4 egress whatever ping and DNS say. Runs only when (A) and (B)
     #     already point to isolation, so healthy nodes never pay for it.
-    for target in {{ diagnose_network_targets | join(' ') }}; do
-      code=$(curl -4 -sS -m 15 -o /dev/null -w '%{http_code}' \
-             "https://$target/" 2>/dev/null)
-      case $code in
-        [1-5][0-9][0-9])
-          emit "VERDICT=healthy reason=https-answered target=$target" ;;
-      esac
+    # Wait for IPv4 to recover. At least one full round always runs.
+    # timeout backs up -m, which older curl exceeds when DNS is dead.
+    SECONDS=0
+    while :; do
+      for target in {{ diagnose_network_targets | join(' ') }}; do
+        code=$(timeout 12 curl -4 -sS -m 10 -o /dev/null \
+               -w '%{http_code}' "https://$target/" 2>/dev/null)
+        result="target=$target waited=${SECONDS}s"
+        case $code in
+          [1-5][0-9][0-9])
+            emit "VERDICT=healthy reason=https-answered $result" ;;
+        esac
+      done
+      [ "$SECONDS" -lt {{ diagnose_network_gate_wait_seconds | int }} ] || break
+      sleep 5
     done
 
-    emit "VERDICT=isolated ping_lost=$lost/$probes getent=${getent}s"
+    result="ping_lost=$lost/$probes getent=${getent}s waited=${SECONDS}s"
+    emit "VERDICT=isolated $result"
   args:
     executable: /bin/bash
   register: diagnose_network_gate_verdict
