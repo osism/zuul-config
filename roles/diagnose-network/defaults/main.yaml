@@ -56,11 +56,3 @@ diagnose_network_gate: true
 # The wait is there mainly to keep late recovery visible. An immediate
 # abort would record such a node as isolated, like one that never recovers.
 diagnose_network_gate_wait_seconds: 120
-
-# Corroborating threshold, in seconds, for the hostname-resolution cost
-# recorded by the diagnose-first-sudo role ("getent: <n> s" in
-# sudo-debug.txt). Measured: healthy nodes ~0.01 s; isolated nodes 10 s
-# with systemd-resolved active (ubuntu-noble) or 80 s with it inactive
-# (debian-bookworm). Anything in between has never been observed, so
-# this only has to separate 0.01 from 10.
-diagnose_network_gate_getent_seconds: 5.0
