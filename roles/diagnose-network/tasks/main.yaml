@@ -44,9 +44,9 @@
   failed_when: false
   when: diagnose_network_phase == "post"
 
-# Interface, route and resolver state, plus IPv6 egress by literal
-# address. Bounded to a few seconds, so it is complete even on an
-# isolated node, and runs before the gate.
+# Interface, route and resolver state, the IPv4 first hop, plus IPv6
+# egress by literal address. Bounded to a few seconds, so it is complete
+# even on an isolated node, and runs before the gate.
 - name: Record interface and resolver state ({{ diagnose_network_phase }})
   ansible.builtin.shell: |
     set +e
@@ -58,14 +58,38 @@
     : "${iface:=eth0}"
     gw=$(ip -6 route show default 2>/dev/null \
          | awk '{for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}')
+    gw4=$(ip -4 route show default 2>/dev/null \
+          | awk '{for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}')
     {
       echo "== date ==";    date -Is
-      echo "== iface / gw =="; echo "iface=$iface gw=$gw"
+      echo "== iface / gw =="; echo "iface=$iface gw=$gw gw4=$gw4"
       echo "== ip -6 addr (lifetimes = SLAAC evidence) =="; ip -6 addr show
       echo "== ip -6 route show =="; ip -6 route show
       echo "== ip -6 route show default (expires/proto ra = RA evidence) =="
       ip -6 route show default
       echo "== ip -4 route show default =="; ip -4 route show default
+      echo "== ip -4 addr =="; ip -4 addr show
+      # IPv4 first hop. Isolated nodes lose IPv4 only, on a few fixed IPs,
+      # and every other IPv4 probe (sudo-debug.txt) lies past the router.
+      # Gateway ARP and ping split the candidates: ARP fails -> the port
+      # drops IPv4; ARP resolves but ping is lost -> router replies go
+      # astray (stale MAC_Binding, duplicate port); both work -> NAT or
+      # beyond. The ping ends after ~2 s, while an unanswered ARP takes
+      # ~3 s (3 solicits, 1 s apart) to turn INCOMPLETE into FAILED, so
+      # an INCOMPLETE entry is read again 2 s later, before a FAILED one
+      # is garbage-collected. Its MAC can be compared with the EUI-64 of
+      # the v6 gateway above (same router port?).
+      echo "== ping -4 gateway =="
+      if [ -n "$gw4" ]; then
+        ping -4 -c2 -W1 "$gw4" 2>&1
+        echo "== ip -4 neigh show $gw4 =="
+        ip -4 neigh show "$gw4" 2>&1
+        if ip -4 neigh show "$gw4" 2>/dev/null | grep -q INCOMPLETE; then
+          sleep 2
+          echo "== ip -4 neigh show $gw4 (2 s later) =="
+          ip -4 neigh show "$gw4" 2>&1
+        fi
+      else echo "no v4 gw"; fi
       echo "== accept_ra / forwarding (procfs; RA-suppression evidence) =="
       for k in all default "$iface"; do
         for s in forwarding accept_ra; do
